@@ -41,7 +41,7 @@ function folderDB(){return new Promise((resolve,reject)=>{let q=indexedDB.open('
 async function folderSetting(write=false,handle=null){let db=await folderDB();try{return await new Promise((resolve,reject)=>{let t=db.transaction('settings',write?'readwrite':'readonly'),store=t.objectStore('settings'),q=write?store.put(handle,'lastFolder'):store.get('lastFolder');let result;q.onsuccess=()=>{result=q.result};t.oncomplete=()=>resolve(result);t.onerror=()=>reject(t.error||q.error);t.onabort=()=>reject(t.error||Error('Не удалось сохранить настройку'))})}finally{db.close()}}
 function mountError(msg=''){$('mountError').hidden=!msg;$('mountError').textContent=msg}
 function mountControls(locked=false){$('connect').disabled=locked;$('resumeFolder').disabled=locked;$('resumeFolder').hidden=!rememberedFolder;$('resumeFolder').textContent=rememberedFolder?'Открыть «'+rememberedFolder.name+'»':'Открыть мою папку';$('connect').textContent=rememberedFolder?'Выбрать другую папку':'Выбрать папку Ink Cards';$('connect').classList.toggle('primary',!rememberedFolder)}
-async function mountFolder(h,remember=false){root=h;await reload();await recoverWrites();if(!pendingWrites.size)await normalizeAll();else normalizedDay=day();if(remember){rememberedFolder=h;try{await folderSetting(true,h)}catch(e){$('rememberedStatus').textContent='Не удалось запомнить папку. Карточки остаются в файлах.'}}$('mount').hidden=true;$('app').hidden=false;render();drainWrites()}
+async function mountFolder(h,remember=false){root=h;await reload();await recoverWrites();if(!pendingWrites.size)await normalizeAll();else normalizedDay=null;if(remember){rememberedFolder=h;try{await folderSetting(true,h)}catch(e){$('rememberedStatus').textContent='Не удалось запомнить папку. Карточки остаются в файлах.'}}$('mount').hidden=true;$('app').hidden=false;render();drainWrites()}
 function mountFailed(e){root=null;$('app').hidden=true;$('mount').hidden=false;if(e.name!=='AbortError')mountError(e.message||String(e))}
 async function connect(){if(busy)return;setBusy(true);mountControls(true);mountError();try{if(!window.showDirectoryPicker)throw Error('Этот браузер не поддерживает выбор папки. Открой сайт через HTTPS в Chrome 132+.');let h=await window.showDirectoryPicker(accessMode);if(h)await mountFolder(h,true)}catch(e){mountFailed(e)}finally{setBusy(false);mountControls()}}
 async function resumeFolder(){if(busy||!rememberedFolder)return;let h=rememberedFolder;setBusy(true);mountControls(true);mountError();try{let permission=await h.requestPermission(accessMode);if(permission!=='granted')throw Error('Разрешение не предоставлено. Попробуй снова или выбери папку вручную.');await mountFolder(h)}catch(e){mountFailed(e)}finally{setBusy(false);mountControls()}}
@@ -76,7 +76,7 @@ async function drainWrites(){if(writing||!pendingWrites.size||writeProblem)retur
   await writeDeck(task.d,JSON.parse(task.target));
   await lockedJournal(async()=>{let p=pendingWrites.get(task.id),next=new Map(pendingWrites);if(p.target===task.target)next.delete(task.id);else next.set(task.id,{...p,base:task.target,inflight:null});await persistQueue(next)});
  }}catch(e){writeProblem='Не удалось завершить запись: '+e.message+'. Изменения остались во временной очереди.'}
- finally{writing=false;updateWriteStatus();if(pendingWrites.size&&!writeProblem)drainWrites()}
+ finally{writing=false;updateWriteStatus();if(pendingWrites.size&&!writeProblem)drainWrites();else if(!pendingWrites.size&&!busy&&normalizedDay!==day())refreshDay()}
 }
 async function changeDeck(d,cards){if(busy)return false;setBusy(true);try{
  if(journalUnavailable){await writeDeck(d,cards);d.cards=cards;err('');return true}
@@ -85,7 +85,11 @@ async function changeDeck(d,cards){if(busy)return false;setBusy(true);try{
  }catch(e){err('Не удалось подготовить запись. Изменения не сохранены. '+e.message);return false}
  finally{setBusy(false);if(!writeProblem)drainWrites()}
 }
-$('retryWrites').onclick=()=>{writeProblem='';updateWriteStatus();drainWrites()};
+$('retryWrites').onclick=async()=>{if(writing||busy)return;setBusy(true);try{
+ await lockedJournal(async()=>{let next=new Map(pendingWrites);for(let [id,p] of next){if(p.inflight===null)continue;let d=decks.find(d=>d.id===id);if(!d)throw Error('Колода не найдена');let current=snapshot(parseDeck(JSON.parse(await (await d.handle.getFile()).text())));if(current!==p.base&&current!==p.inflight&&current!==p.target)throw Error('Файл изменился вне приложения; сохрани резервную копию очереди.');if(current===p.target)next.delete(id);else next.set(id,{...p,base:current,inflight:null})}await persistQueue(next)});
+ writeProblem='';
+ }catch(e){writeProblem='Повторная запись остановлена: '+e.message}finally{setBusy(false);updateWriteStatus();if(!writeProblem)drainWrites()}};
+
 $('exportWrites').onclick=()=>{let data={version:1,folder:root?.name,entries:[...pendingWrites.values()]},url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'})),a=el('a');a.href=url;a.download='ink-cards-pending-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 window.addEventListener('beforeunload',e=>{if(pendingWrites.size||writing){e.preventDefault();e.returnValue=''}});
 async function normalizeAll(t=day()){for(let d of decks){let cards=d.cards.map(c=>missedCard(c,t));if(cards.some((c,i)=>c!==d.cards[i])){await writeDeck(d,cards);d.cards=cards}}normalizedDay=t}
