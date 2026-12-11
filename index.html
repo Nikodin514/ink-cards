@@ -205,7 +205,7 @@ async function invalidateCache(){/* v4 manifest is kept until the new structure 
 async function moveCardsAtomic(source,target,ids){
  if(!v4Ready||source===target||!ids.length)throw Error('Выбери другую колоду и карточки');
  let from=v4Rows.get(source.id),to=v4Rows.get(target.id);if(!from||!to)throw Error('Колода не найдена');
- let wanted=new Set(ids),moving=source.cards.filter(c=>wanted.has(c.id));
+ let wanted=new Set(ids),moving=source.cards.filter(c=>wanted.has(c.id)).map(c=>{let next={...c};delete next.deckMissed;return next});
  if(moving.length!==wanted.size)throw Error('Некоторые карточки уже перемещены или удалены');
  let existing=new Set(target.cards.map(c=>c.id));if(moving.some(c=>existing.has(c.id)))throw Error('В выбранной колоде уже есть карточка с таким идентификатором. Ничего не перемещено.');
  let packed=await dbRead([INK],t=>Promise.all(moving.map(c=>req(t.objectStore(INK).get([source.id,c.id])))));
